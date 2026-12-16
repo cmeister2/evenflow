@@ -1,42 +1,46 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
 import { Writable } from 'node:stream';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { getLogger, resolveConfig } from '@semantic-release/core';
 import config from '../../release.config.mjs';
 
 const cwd = fileURLToPath(new URL('../..', import.meta.url));
-const require = createRequire(import.meta.url);
-const { loadPlugin } = await import(pathToFileURL(join(dirname(require.resolve('semantic-release')), 'lib/plugins/utils.js')).href);
 const quiet = () => new Writable({ write(_chunk, _encoding, done) { done(); } });
+const context = { cwd, env: {}, stdout: quiet(), stderr: quiet() };
+context.logger = getLogger(context);
+const { options, plugins } = await resolveConfig(context, {
+  ...config, repositoryUrl: 'https://github.com/cmeister2/evenflow.git',
+}, { buildPlugins: true });
 
-async function plugin(name) {
-  const entry = config.plugins.find((entry) => Array.isArray(entry) && entry[0] === require.resolve(name));
-  assert.ok(entry, `Missing explicitly resolved release plugin: ${name}`);
-  return [await loadPlugin({ cwd }, entry[0], {}), entry[1]];
-}
+test('release analysis uses the explicitly resolved project plugins', () => {
+  const require = createRequire(import.meta.url);
+  for (const name of ['@semantic-release/commit-analyzer', '@semantic-release/release-notes-generator']) {
+    const resolved = require.resolve(name);
+    assert.ok(config.plugins.some((entry) => Array.isArray(entry) && entry[0] === resolved),
+      `Missing explicitly resolved release plugin: ${name}`);
+  }
+});
 
 for (const [message, expected] of [
   ['fix: preserve source ranges', 'patch'],
   ['feat: add an opinionated lint', 'minor'],
   ['feat!: change the rule configuration', 'major'],
-  ['docs: explain flow comments', null],
-  ['ci: configure semantic-release', null],
+  ['docs: explain flow comments', undefined],
+  ['ci: configure semantic-release', undefined],
 ]) {
   test(`configured analyzer classifies ${message}`, async () => {
-    const [analyzer, options] = await plugin('@semantic-release/commit-analyzer');
-    const result = await analyzer.analyzeCommits(options, {
-      cwd, commits: [{ hash: 'a'.repeat(40), message }], logger: { log() {} },
+    const result = await plugins.analyzeCommits({
+      ...context, options, commits: [{ hash: 'a'.repeat(40), message }],
     });
     assert.equal(result, expected);
   });
 }
 
 test('configured notes generator uses the Conventional Commits preset and version links', async () => {
-  const [generator, options] = await plugin('@semantic-release/release-notes-generator');
-  const notes = await generator.generateNotes(options, {
-    cwd, options: { ...config, repositoryUrl: 'https://github.com/cmeister2/evenflow.git' },
+  const notes = await plugins.generateNotes({
+    ...context, options,
     commits: [{ hash: 'a'.repeat(40), message: 'fix: preserve source ranges' }],
     lastRelease: { gitTag: '1.0.0', gitHead: 'b'.repeat(40) },
     nextRelease: { version: '1.0.1', gitTag: '1.0.1', gitHead: 'a'.repeat(40) },
@@ -46,9 +50,7 @@ test('configured notes generator uses the Conventional Commits preset and versio
 });
 
 test('the configured publication guard loads through semantic-release before tagging', async () => {
-  const guard = await loadPlugin({ cwd }, './.github/release/plugin.mjs', {});
-  assert.equal(typeof guard.verifyRelease, 'function');
-  await assert.rejects(guard.verifyRelease({}, {
-    cwd, nextRelease: { version: '9999.0.0', gitHead: 'c'.repeat(40) }, stdout: quiet(), stderr: quiet(),
-  }));
+  await assert.rejects(plugins.verifyRelease({
+    ...context, options, nextRelease: { version: '9999.0.0', gitHead: 'c'.repeat(40) },
+  }), (error) => error.errors?.some((failure) => failure.pluginName === './.github/release/plugin.mjs'));
 });

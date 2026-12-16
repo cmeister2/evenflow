@@ -32,7 +32,7 @@ findings and are excluded from that scan.
 items, missing error documentation, and missing panic documentation. These checks
 complement FC001's ordinary flow comments.
 
-For changes to JavaScript helpers, use Node.js 24.15.0 or newer and npm:
+For changes to release tooling, use Node.js 26.13.0 or newer and npm.
 
 ```sh
 npm ci --ignore-scripts
