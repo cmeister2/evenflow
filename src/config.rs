@@ -62,7 +62,10 @@ pub(crate) fn load(working_directory: &Path) -> Result<LoadedConfig, Box<Diagnos
         let candidate = ancestor.join(CONFIG_FILENAME);
         let metadata = match fs::metadata(&candidate) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A missing file leaves the parent directory eligible.
+                continue;
+            }
             Err(error) => {
                 return Err(configuration_error(format!(
                     "cannot inspect {}: {error}",

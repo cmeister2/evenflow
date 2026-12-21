@@ -5,7 +5,7 @@
 pub mod analyzer;
 pub mod cli;
 pub mod config;
-mod early_return;
+mod early_exit;
 mod flow;
 mod logging;
 pub mod model;

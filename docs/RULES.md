@@ -3,7 +3,7 @@
 Run `evenflow rules` to list the bundled rule catalog, default severities,
 descriptions, and available options. Configure severities in
 [`evenflow.toml`](../README.md#configuration-and-selection), or use a reasoned
-[local suppression](../README.md#local-suppressions) for a specific body or return.
+[local suppression](../README.md#local-suppressions) for a specific body, `return`, or `continue`.
 See [scope and coverage](SCOPE.md) for the source Evenflow inspects and its
 analysis limits.
 
@@ -84,7 +84,7 @@ Findings use the shared [diagnostic formats and exit statuses](DIAGNOSTICS.md).
 ## ER001: explain early returns
 
 ER001 warns by default when an explicit `return` in an `if`, `if let`, `else if`,
-or `else` branch lacks an explanation. It applies even to a single statement.
+`else`, or `let ... else` branch lacks an explanation. It applies even to a single statement.
 The diagnostic highlights the return expression, with or without a value or
 a trailing semicolon.
 
@@ -123,6 +123,38 @@ ER001 checks direct return statements in each branch. It skips implicit values,
 An `if` nested in any of those bodies gets its own check. Put a
 [local suppression](../README.md#local-suppressions) directly above the specific
 return. To disable the rule across a project, set `ER001 = "off"` under `[rules]`.
+
+For a `let ... else` return, put the explanation inside the `else` block.
+
+```rust
+let Some(parent) = clone_id(object)? else {
+    // The original printing ends the chain of copies.
+    return Ok(ancestry);
+};
+```
+
+## ER003: explain continue
+
+ER003 warns by default when a `continue` lacks a standalone explanation
+directly above it. Explain why the rest of the iteration can be skipped.
+The [same comment rules as ER001](#er001-explain-early-returns) apply.
+
+```rust
+for item in items {
+    let Some(key) = item.key() else {
+        // The index only stores records that have a stable key.
+        continue;
+    };
+    index.insert(key, item);
+}
+```
+
+ER003 also covers labeled exits such as `continue 'outer` and match arms
+such as `None => continue`. Use a block in the arm to put the comment directly
+above `continue`. A comment above the pattern leaves the exit unexplained.
+The rule ignores `break`. Put a [local suppression](../README.md#local-suppressions)
+directly above the specific `continue`. Set `ER003 = "off"` under `[rules]` to
+disable this rule independently of ER001.
 
 ## LG001: entry logging
 

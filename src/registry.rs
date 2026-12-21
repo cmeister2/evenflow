@@ -116,7 +116,8 @@ impl Registry {
     /// Returns an error if bundled rule IDs or option schemas conflict.
     pub fn bundled() -> Result<Self, String> {
         Self::new(vec![
-            Box::new(crate::early_return::EarlyReturnRule),
+            Box::new(crate::early_exit::EarlyReturnRule),
+            Box::new(crate::early_exit::ContinueRule),
             Box::new(crate::flow::FlowCommentRule),
             Box::new(crate::logging::EntryLoggingRule),
         ])
@@ -187,12 +188,14 @@ impl Registry {
             // Validate rule-local schemas centrally, keeping configuration parsing
             // unchanged when a bundled rule adds an option.
             let Some(rule) = self.get(id) else {
+                // The preceding ID check already rejects unknown rules.
                 continue;
             };
             let definition = rule.definition();
             for (name, value) in table {
                 let Some(specification) = definition.options.iter().find(|item| item.name == name)
                 else {
+                    // Without a declared option type we cannot validate the value.
                     return Err(format!("unknown option {name} for rule {id}"));
                 };
                 if !specification.kind.accepts(value) {

@@ -385,9 +385,11 @@ fn lookup_scope<'tree>(
                     });
                 }
             }
+            // The flattened imports already account for this declaration's aliases.
             continue;
         }
         let Some(declared) = child.child_by_field_name("name") else {
+            // Unnamed items cannot introduce a competing declaration here.
             continue;
         };
         let visible = if child.kind() == "extern_crate_declaration" {
@@ -396,6 +398,7 @@ fn lookup_scope<'tree>(
             declared
         };
         if identifier(context, visible) != name {
+            // Only the name visible at the call site can shadow the target.
             continue;
         }
         let candidate = match child.kind() {
@@ -512,6 +515,7 @@ fn collect_imports(
 /// Compose the prefix and child path from a use group.
 fn join_path(prefix: Option<&RustPath>, child: Option<&RustPath>) -> Result<RustPath, String> {
     let Some(child) = child else {
+        // A group with no path of its own inherits its enclosing prefix.
         return prefix
             .cloned()
             .ok_or_else(|| "an absolute root-only use group is unsupported".into());
@@ -595,6 +599,7 @@ fn absolute_path(context: &SourceContext, source: &RustPath) -> Result<Vec<Strin
     for declaration in root.named_children(&mut cursor) {
         // A renamed declaration might belong to a module file rather than the crate root.
         if declaration.kind() != "extern_crate_declaration" {
+            // Local items cannot shadow an absolute crate path.
             continue;
         }
         let name = declaration
@@ -602,6 +607,7 @@ fn absolute_path(context: &SourceContext, source: &RustPath) -> Result<Vec<Strin
             .ok_or("the extern crate name is missing")?;
         let alias = declaration.child_by_field_name("alias").unwrap_or(name);
         if identifier(context, alias) != source.parts[0] {
+            // A different alias cannot change how the path's first component resolves.
             continue;
         }
         if seen || uncertain_attributes(context, declaration) {
@@ -700,8 +706,9 @@ fn lexical_shadow(
             // Only completed let bindings and preceding lexical macros can affect this position.
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                // Textually later declarations cannot shadow this earlier expression.
+                // Check local values and macros in their separate namespaces.
                 if child.start_byte() >= position {
+                    // Later declarations cannot shadow this earlier expression.
                     continue;
                 }
                 if kind == EntryKind::Function

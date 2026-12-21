@@ -3,7 +3,7 @@
 Evenflow reports [rule findings](RULES.md), [coverage notes](SCOPE.md#macros-and-coverage-notes),
 and analysis errors. [Configuration](../README.md#configuration-and-selection)
 controls rule severity; [local suppressions](../README.md#local-suppressions)
-apply to findings for a specific body or return.
+apply to findings for a specific body, `return`, or `continue`.
 
 ## Text output
 
@@ -22,8 +22,9 @@ position, and ID. The framework uses **EF000** for configuration, input, encodin
 parsing, suppression, and internal-rule errors.
 
 FC001 identifies a missing opening comment on a substantial body. ER001
-identifies an unexplained return in a conditional branch. Both default to
-`warning`. The optional entry-logging rule uses
+identifies an unexplained return in an `if`, `else`, or `let ... else` branch.
+ER003 identifies an unexplained `continue`. All three default to `warning`.
+The optional entry-logging rule uses
 **LG001** and defaults to `off`. A missing, disallowed, or unresolved first entry
 is an LG001 lint finding, not an analysis error. **EF100** identifies advisory
 macro coverage notes. See [rules](RULES.md) and [scope and coverage](SCOPE.md) for

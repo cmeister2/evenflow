@@ -175,16 +175,16 @@ fn discover(
                     "cannot resolve {}: {error}",
                     original.display()
                 )));
+                // We need a resolved path to establish root containment.
                 continue;
             }
         };
-        // Root containment is checked even for explicit inputs before any walk
-        // or source read, including when a symlink points outside the project.
         if !canonical.starts_with(&configuration.root) {
             selection.diagnostics.push(input_error(format!(
                 "input resolves outside scan root: {}",
                 original.display()
             )));
+            // A symlink can point outside the project even if its own path lies inside.
             continue;
         }
         let metadata = match fs::metadata(&original) {
@@ -194,6 +194,7 @@ fn discover(
                     "cannot inspect {}: {error}",
                     original.display()
                 )));
+                // We cannot choose between a file scan and a directory walk.
                 continue;
             }
         };
@@ -202,6 +203,7 @@ fn discover(
                 "directory symlinks are not followed: {}",
                 link.display()
             )));
+            // Explicit paths must obey the same symlink policy as directory walks.
             continue;
         }
         if metadata.is_dir() {
@@ -334,10 +336,12 @@ fn select_file(
 /// Apply unconditional build exclusions, optional test exclusions, and user globs.
 fn excluded(path: &Path, configuration: &LoadedConfig, exclusions: &GlobSet) -> bool {
     let Ok(relative) = path.strip_prefix(&configuration.root) else {
+        // Root-relative exclusions cannot match a path outside the project.
         return false;
     };
     for component in relative.components() {
         let Component::Normal(component) = component else {
+            // Only named components can match an excluded directory.
             continue;
         };
         if component == "target"
