@@ -181,6 +181,15 @@ impl SourceContext {
             })
     }
 
+    /// Check a statement's own test attributes inside an otherwise included body.
+    pub(crate) fn includes_statement(&self, statement: &Statement) -> bool {
+        self.include_tests
+            || !statement
+                .attributes
+                .iter()
+                .any(|attribute| test_attribute(&attribute.text))
+    }
+
     /// Return the first direct syntax item after skipping only comments.
     ///
     /// Attributes, empty statements, and local declarations are retained, unlike
@@ -220,13 +229,13 @@ impl SourceContext {
             message: "Rust parsing did not complete".into(),
             span: None,
         })?;
-        // A recovered tree must never turn invalid or unsupported syntax into success.
         if let Some(node) = first_parse_error(tree.root_node()) {
             let message = if node.is_missing() {
                 format!("missing Rust syntax: {}", node.kind())
             } else {
                 "invalid or unsupported Rust syntax".into()
             };
+            // Report the syntax failure before any scope filters can hide it.
             return Err(AnalysisIssue {
                 category: "parsing".into(),
                 message,
@@ -367,6 +376,7 @@ impl SourceContext {
             }
         }
         if node.kind() != "assignment_expression" {
+            // Compound assignments compute a new value, so they cannot be plain copies.
             return false;
         }
         let Some(left) = node.child_by_field_name("left") else {
@@ -424,6 +434,7 @@ impl SourceContext {
                 text: raw,
                 in_scope,
             });
+            // The complete comment is already indexed, including any nested comments.
             return;
         }
         if matches!(node.kind(), "attribute_item" | "inner_attribute_item") {
@@ -538,6 +549,7 @@ pub fn node_span(node: Node<'_>) -> ByteSpan {
 /// Normalize a Rust macro path without resolving aliases or imports.
 pub fn macro_path(node: Node<'_>, source: &str) -> Option<String> {
     if node.kind() != "macro_invocation" {
+        // Only an invocation supplies a macro path for classification.
         return None;
     }
     let path = node.child_by_field_name("macro")?;
@@ -550,6 +562,7 @@ pub fn macro_path(node: Node<'_>, source: &str) -> Option<String> {
 fn path_components<'source>(node: Node<'_>, source: &'source str, parts: &mut Vec<&'source str>) {
     if matches!(node.kind(), "identifier" | "self" | "super" | "crate") {
         parts.push(&source[node.start_byte()..node.end_byte()]);
+        // An identifier contributes one component, even with a raw prefix.
         return;
     }
     let mut cursor = node.walk();
@@ -591,9 +604,11 @@ fn is_data_macro(path: &str) -> bool {
 /// Return the first error or missing node in source order, including anonymous nodes.
 fn first_parse_error(node: Node<'_>) -> Option<Node<'_>> {
     if node.is_error() || node.is_missing() {
+        // Report the outer error before any recovery nodes it contains.
         return Some(node);
     }
     if !node.has_error() {
+        // Tree-sitter marks every ancestor of an error, so this subtree is clean.
         return None;
     }
     let mut cursor = node.walk();
@@ -754,6 +769,7 @@ fn has_only_trivia_after(node: Node<'_>, block: Node<'_>) -> bool {
     let mut sibling = node.next_sibling();
     while let Some(next) = sibling {
         if next.kind() != "}" && !is_comment(next) {
+            // Any later syntax, even a semicolon, rules out a tail value.
             return false;
         }
         sibling = next.next_sibling();
@@ -823,9 +839,11 @@ fn field_is_const(parent: Node<'_>, child: Node<'_>) -> bool {
 /// Detect actual brace-delimited groups while ignoring braces inside literals.
 fn macro_has_braces(node: Node<'_>) -> bool {
     if node.kind() == "token_tree" && node.child(0).is_some_and(|child| child.kind() == "{") {
+        // A single brace group is enough to mark a possible coverage gap.
         return true;
     }
     if node.kind().ends_with("literal") {
+        // Braces in literal text cannot enclose executable code.
         return false;
     }
     let mut cursor = node.walk();
@@ -921,12 +939,14 @@ impl CfgParser<'_> {
     fn predicate(&mut self) -> Option<Truth> {
         let name = self.identifier().to_owned();
         if name.is_empty() {
+            // Without a predicate name we cannot safely exclude this source.
             return None;
         }
         if self.consume(b'=') {
             // Name-value predicates are unknown; quoted values can contain delimiters.
             self.whitespace();
             if self.raw_string_value() {
+                // The raw string parser already consumed the entire value.
                 return Some(Truth::Unknown);
             }
             if self.consume(b'"') {
@@ -936,16 +956,20 @@ impl CfgParser<'_> {
                     // Stop only at an unescaped quote so commas cannot terminate the value.
                     self.position += 1;
                     if byte == b'"' && !escaped {
+                        // The next token belongs to the enclosing predicate.
                         return Some(Truth::Unknown);
                     }
                     escaped = byte == b'\\' && !escaped;
                 }
+                // An unterminated string leaves the rest of the predicate ambiguous.
                 return None;
             }
             let _ = self.identifier();
+            // Even an unquoted value depends on the build configuration.
             return Some(Truth::Unknown);
         }
         if !self.consume(b'(') {
+            // A production scan assumes only the bare `test` flag is false.
             return Some(if name == "test" {
                 Truth::False
             } else {
@@ -960,6 +984,7 @@ impl CfgParser<'_> {
                 break;
             }
             if !self.consume(b',') {
+                // A missing separator prevents us from parsing the remaining predicates.
                 return None;
             }
         }
@@ -981,6 +1006,7 @@ impl CfgParser<'_> {
     fn raw_string_value(&mut self) -> bool {
         let start = self.position;
         if !self.consume(b'r') {
+            // Let the caller try a quoted value or an identifier instead.
             return false;
         }
         let mut hashes = 0;
@@ -988,9 +1014,9 @@ impl CfgParser<'_> {
             hashes += 1;
             self.position += 1;
         }
-        // A plain `r` identifier is not a raw string value.
         if self.source.as_bytes().get(self.position) != Some(&b'"') {
             self.position = start;
+            // Leave a plain identifier starting with r for the caller to parse.
             return false;
         }
         self.position += 1;
@@ -1018,22 +1044,26 @@ fn test_attribute(raw: &str) -> bool {
         position: 0,
     };
     if parser.consume(b':') && !parser.consume(b':') {
+        // A lone colon cannot start an absolute attribute path.
         return false;
     }
     let mut path = parser.identifier().to_owned();
     while parser.consume(b':') {
         // Attribute paths use Rust tokens; comments may separate any path component.
         if !parser.consume(b':') {
+            // A malformed path cannot establish that this item is test-only.
             return false;
         }
         path.push_str("::");
         path.push_str(parser.identifier());
     }
     if matches!(path.as_str(), "test" | "tokio::test" | "async_std::test") {
+        // A test attribute can have arguments after its name.
         return parser.position == inner.len()
             || inner.as_bytes().get(parser.position) == Some(&b'(');
     }
     if path != "cfg" || !parser.consume(b'(') {
+        // Only a cfg predicate can still establish that the item is excluded.
         return false;
     }
     parser.predicate() == Some(Truth::False)

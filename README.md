@@ -2,6 +2,8 @@
 
 Evenflow is an opinionated Rust source linter that runs alongside Clippy. It uses
 Tree-sitter to check source structure and comments without building your project.
+By default, it warns when a substantial nested block lacks an opening comment
+or an explicit `return` in an `if` or `else` branch lacks a comment directly above it.
 
 ## Install and run
 
@@ -165,9 +167,10 @@ In this template, replace `RULE_ID` with an ID listed by `evenflow rules`:
 // evenflow: allow(RULE_ID): Explain why this exception is needed.
 ```
 
-A directive can precede the body-owning construct or its first executable
-statement. It suppresses findings for that exact body, not descendants or
-siblings. Adjacent directives may address different rules. Mentioning `evenflow:`
+For FC001 and LG001, put the directive before the construct or its first
+executable statement. It applies only to that body. For ER001, put the
+directive directly above the `return` it applies to. Adjacent directives
+may address different rules. Mentioning `evenflow:`
 inside other prose does not activate one.
 
 Malformed, trailing, misplaced, unknown-ID, and unused directives are analysis

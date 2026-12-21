@@ -273,6 +273,7 @@ impl Report {
             .iter()
             .any(|item| item.kind == DiagnosticKind::Error)
         {
+            // An incomplete analysis takes precedence over any lint failures.
             return 2;
         }
         if self
@@ -280,6 +281,7 @@ impl Report {
             .iter()
             .any(|item| item.kind == DiagnosticKind::Lint && item.severity == Severity::Error)
         {
+            // A completed scan can still fail the project's lint policy.
             return 1;
         }
         0

@@ -3,7 +3,7 @@
 Run `evenflow rules` to list the bundled rule catalog, default severities,
 descriptions, and available options. Configure severities in
 [`evenflow.toml`](../README.md#configuration-and-selection), or use a reasoned
-[local suppression](../README.md#local-suppressions) for a specific body.
+[local suppression](../README.md#local-suppressions) for a specific body or return.
 See [scope and coverage](SCOPE.md) for the source Evenflow inspects and its
 analysis limits.
 
@@ -80,6 +80,49 @@ when mixed with other work. See [recognized macro paths](SCOPE.md#macros-and-cov
 and [excluded contexts](SCOPE.md#const-evaluation-contexts) for the full scope.
 
 Findings use the shared [diagnostic formats and exit statuses](DIAGNOSTICS.md).
+
+## ER001: explain early returns
+
+ER001 warns by default when an explicit `return` in an `if`, `if let`, `else if`,
+or `else` branch lacks an explanation. It applies even to a single statement.
+The diagnostic highlights the return expression, with or without a value or
+a trailing semicolon.
+
+This example produces ER001 because the comment sits above the condition.
+
+```rust
+fn retry_delay(attempts: u32) -> u32 {
+    // The first attempt has no delay.
+    if attempts == 0 {
+        return 0;
+    }
+    1 << attempts.min(6)
+}
+```
+
+Put the reason directly above the return, inside the branch.
+
+```rust
+fn retry_delay(attempts: u32) -> u32 {
+    if attempts == 0 {
+        // Backoff starts only after the first failure.
+        return 0;
+    }
+    1 << attempts.min(6)
+}
+```
+
+Use a standalone `//` or `/* ... */` explanation with the same
+[comment content rules as FC001](#comment-placement). A blank line, an
+attribute, or another statement separates the comment from the return.
+In a substantial branch, FC001 still requires an opening explanation.
+If the branch does other work before it returns, explain the return separately.
+
+ER001 checks direct return statements in each branch. It skips implicit values,
+`?`, and returns in other constructs such as a function body or a match arm.
+An `if` nested in any of those bodies gets its own check. Put a
+[local suppression](../README.md#local-suppressions) directly above the specific
+return. To disable the rule across a project, set `ER001 = "off"` under `[rules]`.
 
 ## LG001: entry logging
 

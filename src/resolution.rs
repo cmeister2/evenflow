@@ -122,6 +122,7 @@ fn rust_path(context: &SourceContext, node: Node<'_>) -> Result<RustPath, String
     let mut parts = Vec::new();
     path_parts(context, node, &mut parts)?;
     if parts.is_empty() {
+        // Resolution needs a first component to look up in scope.
         return Err("the call path is empty".into());
     }
     Ok(RustPath {
@@ -178,16 +179,19 @@ fn resolve_path<'tree>(
 ) -> Result<Vec<String>, String> {
     let head = path.parts.first().ok_or("the target path is empty")?;
     if path.absolute {
-        // An absolute extern path is unaffected by local variables or modules.
         if path.parts.len() < 2 || matches!(head.as_str(), "crate" | "self" | "super" | "Self") {
+            // An absolute call needs both an external crate name and a member.
             return Err("an absolute entry needs an extern-crate-qualified path".into());
         }
+        // An absolute extern path is unaffected by local variables or modules.
         return absolute_path(context, path);
     }
     if head == "Self" {
+        // The implementing type can vary between uses of the same trait method.
         return Err("Self paths need compiler type resolution".into());
     }
     if head == "crate" {
+        // The crate root already fixes the path, provided it names a member.
         return if path.parts.len() > 1 {
             Ok(path.parts.clone())
         } else {
@@ -195,12 +199,14 @@ fn resolve_path<'tree>(
         };
     }
     if matches!(head.as_str(), "self" | "super") {
+        // This file alone cannot tell us where the module sits in the crate.
         return Err(
             "self and super need a module graph to establish a crate-qualified identity".into(),
         );
     }
     let qualified = path.parts.len() > 1;
     if lexical_shadow(context, origin, head, kind, qualified, position) {
+        // A local binding takes precedence over a matching import.
         return Err(format!(
             "{head} is shadowed by a local binding or lexical macro"
         ));
@@ -212,6 +218,7 @@ fn resolve_path<'tree>(
             // Explicit bindings take precedence over any unresolved glob contribution.
             let lookup = lookup_scope(context, node, head, kind, qualified, position, excluded)?;
             if !lookup.bindings.is_empty() {
+                // The nearest explicit declaration hides any outer candidates.
                 return resolve_binding(
                     context,
                     node,
@@ -223,6 +230,7 @@ fn resolve_path<'tree>(
                 );
             }
             if lookup.glob {
+                // The glob could hide an otherwise visible outer declaration.
                 return Err(format!(
                     "a glob import may supply {head}; its identity is unresolved"
                 ));
@@ -263,6 +271,7 @@ fn resolve_member<'tree>(
         excluded,
     )?;
     if !lookup.bindings.is_empty() {
+        // An explicit reexport can identify the member without a module graph.
         return resolve_binding(
             context,
             module,
@@ -274,6 +283,7 @@ fn resolve_member<'tree>(
         );
     }
     if lookup.glob {
+        // We cannot tell which names the wildcard brings into the module.
         return Err(format!("a glob reexport prevents resolving {head}"));
     }
     Err(format!(
@@ -292,12 +302,14 @@ fn resolve_binding<'tree>(
     imports: &mut Vec<usize>,
 ) -> Result<Vec<String>, String> {
     if bindings.len() != 1 {
+        // Source order cannot disambiguate declarations in the same scope.
         return Err("multiple source declarations make the entry path ambiguous".into());
     }
     match bindings.pop().ok_or("the binding is unavailable")? {
         Binding::Import(declaration, mut target) => {
-            // Cycle detection also protects mutually recursive reexports.
+            // Resolve the expanded path in the scope that declared the alias.
             if imports.len() >= 64 || imports.contains(&declaration.id()) {
+                // Stop recursive reexports before a cycle or a long chain exhausts the stack.
                 return Err("explicit imports form a resolution cycle".into());
             }
             imports.push(declaration.id());
@@ -317,6 +329,7 @@ fn resolve_binding<'tree>(
         Binding::Module(declaration) => {
             // Inline module reexports may identify a target without knowing the module's crate base.
             if suffix.is_empty() {
+                // A module needs a member name before we can look for a reexport.
                 return Err("a module is not an entry call".into());
             }
             if let Some(body) = declaration.child_by_field_name("body") {
@@ -326,8 +339,9 @@ fn resolve_binding<'tree>(
             }
         }
         Binding::External(name) => {
-            // A crate alias is useful only as a namespace, never as a direct callee.
+            // Use the original crate name when comparing the call to allowed paths.
             if suffix.is_empty() {
+                // An extern crate alias alone identifies no callable item.
                 return Err("an extern crate is not an entry call".into());
             }
             let mut path = vec![name];
@@ -503,6 +517,7 @@ fn join_path(prefix: Option<&RustPath>, child: Option<&RustPath>) -> Result<Rust
             .ok_or_else(|| "an absolute root-only use group is unsupported".into());
     };
     if child.absolute && prefix.is_some() {
+        // The leading :: conflicts with the local prefix of the import group.
         return Err("an absolute path inside a relative import group is unsupported".into());
     }
     let mut target = prefix.cloned().unwrap_or(RustPath {
@@ -534,6 +549,7 @@ fn uncertain_attributes(context: &SourceContext, node: Node<'_>) -> bool {
                 name.as_deref(),
                 Some("allow" | "expect" | "warn" | "deny" | "forbid" | "doc")
             ) {
+                // Other attributes may remove or rewrite the declaration.
                 return true;
             }
         } else if !is_comment(sibling) {
@@ -560,6 +576,7 @@ fn has_attribute(context: &SourceContext, node: Node<'_>, name: &str) -> bool {
         // Only contiguous attributes and comments decorate this declaration.
         if sibling.kind() == "attribute_item" {
             if attribute_name(context, sibling).as_deref() == Some(name) {
+                // One matching attribute suffices even when others precede it.
                 return true;
             }
         } else if !is_comment(sibling) {
@@ -588,10 +605,12 @@ fn absolute_path(context: &SourceContext, source: &RustPath) -> Result<Vec<Strin
             continue;
         }
         if seen || uncertain_attributes(context, declaration) {
+            // We need a single unconditional binding to identify the crate.
             return Err("an extern-prelude alias is conditional or ambiguous".into());
         }
         let original = identifier(context, name);
         if original != source.parts[0] {
+            // An alias in a module file need not exist in the extern prelude.
             return Err("an absolute extern-crate alias needs a known crate root".into());
         }
         seen = true;
@@ -657,6 +676,7 @@ fn lexical_shadow(
                     .child_by_field_name("parameters")
                     .is_some_and(|parameters| parameter_binding(context, parameters, name))
             {
+                // A parameter or pattern may bind a callable value with this name.
                 return true;
             }
             if matches!(node.kind(), "if_expression" | "while_expression")
@@ -664,6 +684,7 @@ fn lexical_shadow(
                     .child_by_field_name("condition")
                     .is_some_and(|condition| condition_binding(context, condition, name))
             {
+                // A successful let condition can bind a local value in the body.
                 return true;
             }
         }
@@ -672,6 +693,7 @@ fn lexical_shadow(
                 .child_by_field_name("type_parameters")
                 .is_some_and(|parameters| generic_binding(context, parameters, name, qualified))
         {
+            // A generic parameter can hide a module or a callable value.
             return true;
         }
         if is_scope(node) {
@@ -690,6 +712,7 @@ fn lexical_shadow(
                         .child_by_field_name("pattern")
                         .is_some_and(|pattern| contains_identifier(context, pattern, name))
                 {
+                    // This local binding is already in scope at the call site.
                     return true;
                 }
                 if kind == EntryKind::Macro
@@ -699,6 +722,7 @@ fn lexical_shadow(
                         .child_by_field_name("name")
                         .is_some_and(|declared| identifier(context, declared) == name)
                 {
+                    // A preceding macro_rules! definition wins over an imported macro.
                     return true;
                 }
                 if kind == EntryKind::Macro
@@ -707,6 +731,7 @@ fn lexical_shadow(
                     && child.end_byte() <= position
                     && has_attribute(context, child, "macro_use")
                 {
+                    // The module may import this macro without listing it by name.
                     return true;
                 }
             }
@@ -720,6 +745,7 @@ fn lexical_shadow(
 fn contains_identifier(context: &SourceContext, node: Node<'_>, name: &str) -> bool {
     if matches!(node.kind(), "identifier" | "type_identifier") && identifier(context, node) == name
     {
+        // A matching name is enough to make an imported target uncertain.
         return true;
     }
     let mut cursor = node.walk();
@@ -733,6 +759,7 @@ fn condition_binding(context: &SourceContext, node: Node<'_>, name: &str) -> boo
         .child_by_field_name("pattern")
         .is_some_and(|pattern| contains_identifier(context, pattern, name))
     {
+        // A binding here can shadow the callee even if the other conditions do not.
         return true;
     }
     let mut cursor = node.walk();

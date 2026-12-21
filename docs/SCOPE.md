@@ -15,7 +15,7 @@ the braces around a match arm list are not executable bodies.
 
 ## Const-evaluation contexts
 
-Both bundled rules skip const-evaluation contexts: const functions, inline const
+All bundled rules skip const-evaluation contexts: const functions, inline const
 blocks, const/static initializer subtrees, array lengths, const generic
 expressions, and enum discriminants. This includes runtime closures nested in
 static initializers such as `LazyLock`; they are also excluded.

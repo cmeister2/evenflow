@@ -69,7 +69,7 @@ fn has_flow_comment(context: &SourceContext, body: &Body) -> bool {
 }
 
 /// Combine adjacent comment lines while rejecting an explicitly identified license header.
-fn explanatory_group(comments: &[&Comment]) -> bool {
+pub(crate) fn explanatory_group(comments: &[&Comment]) -> bool {
     let contents: Vec<_> = comments
         .iter()
         .map(|comment| comment_content(comment))
@@ -97,6 +97,7 @@ fn comment_content(comment: &Comment) -> String {
 /// Recognize nonempty prose without inventing a required prefix or prose score.
 fn explanation(content: &str) -> bool {
     if content.trim().is_empty() || content.trim_start().starts_with("evenflow:") {
+        // Neither an empty comment nor a directive explains the code.
         return false;
     }
     let words: Vec<_> = content

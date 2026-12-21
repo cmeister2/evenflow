@@ -116,6 +116,7 @@ impl Registry {
     /// Returns an error if bundled rule IDs or option schemas conflict.
     pub fn bundled() -> Result<Self, String> {
         Self::new(vec![
+            Box::new(crate::early_return::EarlyReturnRule),
             Box::new(crate::flow::FlowCommentRule),
             Box::new(crate::logging::EntryLoggingRule),
         ])
@@ -132,14 +133,17 @@ impl Registry {
             // identities cannot produce configuration-dependent results.
             let definition = rule.definition();
             if !valid_id(definition.id) || definition.id.starts_with("EF") {
+                // Framework diagnostics own the EF namespace.
                 return Err("rule registry contains an invalid or reserved ID".into());
             }
             if registered.contains_key(definition.id) {
+                // Keeping either definition would make behavior depend on registration order.
                 return Err(format!("duplicate rule ID {}", definition.id));
             }
             let mut names = BTreeSet::new();
             for option in &definition.options {
                 if option.name.is_empty() || !names.insert(option.name) {
+                    // Each configuration key must identify exactly one option.
                     return Err(format!("invalid option schema for {}", definition.id));
                 }
             }
@@ -175,6 +179,7 @@ impl Registry {
     ) -> Result<(), String> {
         for id in levels.keys().chain(options.keys()) {
             if self.get(id).is_none() {
+                // A misspelled ID can silently leave the intended rule active.
                 return Err(format!("unknown rule ID {id}"));
             }
         }
@@ -191,6 +196,7 @@ impl Registry {
                     return Err(format!("unknown option {name} for rule {id}"));
                 };
                 if !specification.kind.accepts(value) {
+                    // Rule-specific validation relies on the declared TOML types.
                     return Err(format!("invalid type for option {name} of rule {id}"));
                 }
             }

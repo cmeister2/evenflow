@@ -65,12 +65,12 @@ pub fn execute(arguments: impl IntoIterator<Item = OsString>) -> i32 {
     let parsed = match Arguments::try_parse_from(arguments) {
         Ok(arguments) => arguments,
         Err(error) => {
-            // Help and version retain the standard successful clap behavior.
-            // Invalid commands use the same structured failure contract as scans.
+            // Separate informational requests from input errors before building a report.
             if matches!(
                 error.kind(),
                 clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
             ) {
+                // These requests succeed unless clap cannot write the response.
                 return if error.print().is_ok() { 0 } else { 2 };
             }
             let mut report = Report::new(0);
@@ -248,10 +248,12 @@ fn render_rules(format: OutputFormat) -> i32 {
                 )
                 .is_err()
                 {
+                    // Options have no context if the rule heading failed to print.
                     return 2;
                 }
                 if definition.options.is_empty() {
                     if writeln!(stdout, "  options: none").is_err() {
+                        // A missing options line leaves the catalog incomplete.
                         return 2;
                     }
                 } else {
@@ -267,6 +269,7 @@ fn render_rules(format: OutputFormat) -> i32 {
                         )
                         .is_err()
                         {
+                            // A partial list could hide a supported option.
                             return 2;
                         }
                     }

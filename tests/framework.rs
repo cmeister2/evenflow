@@ -270,13 +270,15 @@ fn duplicate_rule_ids_are_rejected() {
     );
     let bundled = Registry::bundled().expect("bundled rule metadata is valid");
     let definitions = bundled.definitions();
-    assert_eq!(definitions.len(), 2);
-    assert_eq!(definitions[0].id, "FC001");
+    assert_eq!(definitions.len(), 3);
+    assert_eq!(definitions[0].id, "ER001");
     assert_eq!(definitions[0].default_level, Level::Warning);
-    assert_eq!(definitions[1].id, "LG001");
-    assert_eq!(definitions[1].default_level, Level::Off);
-    assert_eq!(definitions[1].options[0].name, "allowed");
-    assert_eq!(definitions[1].options[0].kind, OptionKind::StringList);
+    assert_eq!(definitions[1].id, "FC001");
+    assert_eq!(definitions[1].default_level, Level::Warning);
+    assert_eq!(definitions[2].id, "LG001");
+    assert_eq!(definitions[2].default_level, Level::Off);
+    assert_eq!(definitions[2].options[0].name, "allowed");
+    assert_eq!(definitions[2].options[0].kind, OptionKind::StringList);
 }
 
 /// Flow comments and entry calls remain independently enabled and independently satisfied.
