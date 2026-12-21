@@ -14,8 +14,8 @@ const targets = {
 
 /** Read action inputs without interpreting paths as shell arguments. */
 export function readInputs(env) {
-  const version = env.INPUT_VERSION?.trim() || 'latest';
-  if (version !== 'latest' && !stableVersion.test(version)) {
+  const version = env.INPUT_VERSION?.trim();
+  if (version && version !== 'latest' && !stableVersion.test(version)) {
     throw new Error('version must be latest or a bare major.minor.patch release version (without v).');
   }
   const strict = env.INPUT_STRICT?.trim() || 'true';
@@ -27,12 +27,17 @@ export function readInputs(env) {
   return { version, strict: strict === 'true', paths: paths.length ? paths : ['.'], cwd, token: env.INPUT_TOKEN?.trim() };
 }
 
-/** Bind each platform to one of the archives produced by the release pipeline. */
-export function releaseArchive(version, platform, arch) {
+function releaseTarget(platform, arch) {
   const target = targets[`${platform}-${arch}`];
   if (!target) {
     throw new Error(`Unsupported runner ${platform}/${arch}. Evenflow supports Linux x64, macOS ARM64, and Windows x64.`);
   }
+  return target;
+}
+
+/** Bind each platform to one of the archives produced by the release pipeline. */
+export function releaseArchive(version, platform, arch) {
+  const target = releaseTarget(platform, arch);
   const root = `evenflow-${version}-${target}`;
   return {
     name: `${root}.${platform === 'win32' ? 'zip' : 'tar.gz'}`,
@@ -64,6 +69,29 @@ async function githubRequest(url, token, request, accept = 'application/vnd.gith
   return response;
 }
 
+/** A SHA pin must identify exactly one stable tag, even across pages. */
+async function actionVersion(ref, token, request) {
+  if (!ref || ref === 'main') return 'latest';
+  if (stableVersion.test(ref)) return ref;
+  if (!/^([a-f\d]{40}|[a-f\d]{64})$/i.test(ref)) {
+    throw new Error('Set the version input for refs other than a release tag, a full commit SHA, or main.');
+  }
+
+  const sha = ref.toLowerCase();
+  const matches = [];
+  for (let page = 1; ; page++) {
+    const response = await githubRequest(`${repositoryApi}/tags?per_page=100&page=${page}`, token, request);
+    for (const tag of await response.json()) {
+      if (tag.commit.sha === sha && stableVersion.test(tag.name)) matches.push(tag.name);
+    }
+    if (!response.headers.get('link')?.includes('rel="next"')) break;
+  }
+  if (matches.length !== 1) {
+    throw new Error(`Expected one stable Evenflow tag for ${sha} but found ${matches.length}. Set the version input to select a release.`);
+  }
+  return matches[0];
+}
+
 /** Fetch one named asset using the API so authenticated private releases work too. */
 async function downloadAsset(release, name, token, request) {
   const assets = release.assets?.filter((asset) => asset.name === name) ?? [];
@@ -89,13 +117,14 @@ export async function runAction({
 } = {}) {
   const inputs = readInputs(env);
   // Reject unsupported runners and invalid working directories before downloading.
-  releaseArchive(inputs.version, platform, arch);
+  releaseTarget(platform, arch);
   if (!(await lstat(inputs.cwd)).isDirectory()) throw new Error(`working-directory is not a directory: ${inputs.cwd}`);
-  const releasePath = inputs.version === 'latest' ? 'latest' : `tags/${inputs.version}`;
+  const version = inputs.version || await actionVersion(env.GITHUB_ACTION_REF, inputs.token, request);
+  const releasePath = version === 'latest' ? 'latest' : `tags/${version}`;
   const response = await githubRequest(`${repositoryApi}/releases/${releasePath}`, inputs.token, request);
   const release = await response.json();
   if (!stableVersion.test(release.tag_name) || release.draft || release.prerelease
-      || (inputs.version !== 'latest' && inputs.version !== release.tag_name)) {
+      || (version !== 'latest' && version !== release.tag_name)) {
     throw new Error('The selected GitHub release must have a matching stable major.minor.patch tag.');
   }
   const archive = releaseArchive(release.tag_name, platform, arch);

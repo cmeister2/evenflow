@@ -9,6 +9,9 @@ import test from 'node:test';
 import { readInputs, releaseArchive, runAction, verifyChecksum } from './run.mjs';
 
 const api = 'https://api.github.com/repos/cmeister2/evenflow';
+const sha = 'a'.repeat(40);
+const releaseTag = { name: '1.2.3', commit: { sha } };
+const tagsUrl = (page) => `${api}/tags?per_page=100&page=${page}`;
 const linuxRoot = 'evenflow-1.2.3-x86_64-unknown-linux-gnu';
 const windowsRoot = 'evenflow-1.2.3-x86_64-pc-windows-msvc';
 const archiveBytes = Buffer.from('Verified release archive fixture');
@@ -43,6 +46,12 @@ async function fixture(t, options = {}) {
     requests.push({ url, init });
     if (options.requestError) throw options.requestError;
     if (options.httpStatus) return new Response('', { status: options.httpStatus });
+    for (const [index, tags] of (options.tagPages ?? []).entries()) {
+      if (url !== tagsUrl(index + 1)) continue;
+      const headers = index + 1 < options.tagPages.length
+        ? { Link: `<${tagsUrl(index + 2)}>; rel="next"` } : {};
+      return Response.json(tags, { headers });
+    }
     if (url === `${api}/releases/latest` || url === `${api}/releases/tags/1.2.3`) {
       return Response.json(release);
     }
@@ -79,9 +88,9 @@ async function fixture(t, options = {}) {
   };
 }
 
-test('input defaults scan the checkout strictly using the latest release', () => {
+test('input defaults scan the checkout strictly without overriding the action version', () => {
   assert.deepEqual(readInputs({ GITHUB_WORKSPACE: '/consumer/checkout' }), {
-    version: 'latest', strict: true, paths: ['.'], cwd: resolve('/consumer/checkout'), token: undefined,
+    version: undefined, strict: true, paths: ['.'], cwd: resolve('/consumer/checkout'), token: undefined,
   });
   const inputs = readInputs({
     GITHUB_WORKSPACE: '/consumer/checkout', 'INPUT_WORKING-DIRECTORY': ' crates/service ',
@@ -94,6 +103,52 @@ test('input defaults scan the checkout strictly using the latest release', () =>
     cwd: resolve('/consumer/checkout/crates/service'), token: 'token',
   });
   assert.deepEqual(readInputs({ INPUT_PATHS: ' \r\n ' }).paths, ['.']);
+});
+
+test('release tags, main, local actions and explicit overrides need no tag lookup', async (t) => {
+  for (const [env, path] of [
+    [{ GITHUB_ACTION_REF: '1.2.3', INPUT_VERSION: '' }, 'tags/1.2.3'],
+    [{ GITHUB_ACTION_REF: 'main' }, 'latest'],
+    [{ GITHUB_ACTION_REF: '' }, 'latest'],
+    [{ GITHUB_ACTION_REF: sha, INPUT_VERSION: 'latest' }, 'latest'],
+    [{ GITHUB_ACTION_REF: sha, INPUT_VERSION: '1.2.3' }, 'tags/1.2.3'],
+  ]) {
+    const f = await fixture(t, { env });
+    assert.equal(await f.run(), 0);
+    assert.equal(f.requests[0].url, `${api}/releases/${path}`);
+  }
+});
+
+test('SHA pins select the stable tag for the action commit across pages', async (t) => {
+  const f = await fixture(t, {
+    env: { GITHUB_ACTION_REF: sha, GITHUB_SHA: 'b'.repeat(40), INPUT_VERSION: '' },
+    tagPages: [
+      [{ name: '1.2.4', commit: { sha: 'b'.repeat(40) } }, { name: '1.2.3-beta.1', commit: { sha } }],
+      [releaseTag],
+    ],
+  });
+  assert.equal(await f.run(), 0);
+  assert.deepEqual(f.requests.slice(0, 3).map(({ url }) => url), [
+    tagsUrl(1), tagsUrl(2), `${api}/releases/tags/1.2.3`,
+  ]);
+  for (const { init } of f.requests) assert.equal(init.headers.Authorization, 'Bearer release-read-token');
+});
+
+test('unresolved pins and mismatched releases never fall back to latest', async (t) => {
+  for (const [name, options, expected] of [
+    ['unknown ref', { env: { GITHUB_ACTION_REF: 'feature' } }, /full commit SHA/],
+    ['no tag', { tagPages: [[]] }, /found 0/],
+    ['two stable tags', { tagPages: [[releaseTag], [{ name: '1.2.4', commit: { sha } }]] }, /found 2/],
+    ['lookup failure', { httpStatus: 403 }, /HTTP 403/],
+    ['wrong release', { tagPages: [[releaseTag]], release: { tag_name: '1.2.4' } }, /matching stable/],
+  ]) {
+    await t.test(name, async (t) => {
+      const f = await fixture(t, { env: { GITHUB_ACTION_REF: sha }, ...options });
+      await assert.rejects(f.run, expected);
+      assert.ok(f.requests.every(({ url }) => !url.endsWith('/latest')));
+      assert.deepEqual(f.executions, []);
+    });
+  }
 });
 
 test('inputs reject ambiguous versions and boolean spellings', () => {
