@@ -42,6 +42,7 @@ pub fn analyze_source(
     let normalized_path = path.replace('\\', "/");
     let path = normalized_path.as_str();
     if let Err(message) = registry.validate_settings(&settings.levels, &settings.options) {
+        // Invalid settings prevent us from deciding which rules to run.
         return Analysis {
             diagnostics: vec![Diagnostic::error(
                 Some(path.into()),
@@ -216,6 +217,7 @@ fn collect_directives(
 fn comment_content(text: &str) -> &str {
     let text = text.trim();
     if let Some(content) = text.strip_prefix("//") {
+        // A line comment has no closing delimiter to remove.
         return content.trim();
     }
     text.strip_prefix("/*")
@@ -234,6 +236,7 @@ fn parse_directive(
     registry: &Registry,
 ) -> Result<Directive, String> {
     if !comment.standalone {
+        // A trailing directive could refer to the preceding statement.
         return Err("suppression directive must be a standalone comment".into());
     }
     let Some(body) = content
@@ -249,9 +252,11 @@ fn parse_directive(
         return Err("malformed suppression directive; expected a rule ID and reason".into());
     };
     if id.is_empty() || id.trim() != id || registry.get(id).is_none() {
+        // Report typos here so they cannot silently disable a suppression.
         return Err("unknown rule ID in suppression directive".into());
     }
     if reason.trim().is_empty() {
+        // Every exception needs a reason that a reviewer can inspect.
         return Err("suppression directive requires a non-empty reason".into());
     }
     Ok(Directive {

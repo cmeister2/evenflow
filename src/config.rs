@@ -70,9 +70,8 @@ pub(crate) fn load(working_directory: &Path) -> Result<LoadedConfig, Box<Diagnos
                 )));
             }
         };
-        // Once the nearest candidate exists, report its own errors instead of
-        // falling back to a different ancestor's configuration.
         if !metadata.is_file() {
+            // Falling back to an ancestor here could silently change the project's rules.
             return Err(configuration_error(format!(
                 "{} must be a regular file",
                 candidate.display()

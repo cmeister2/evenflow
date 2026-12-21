@@ -46,6 +46,7 @@ pub fn run(working_directory: &Path, inputs: &[PathBuf], strict: bool) -> Report
         Err(diagnostic) => return failure(*diagnostic),
     };
     if let Err(message) = registry.validate_settings(&configuration.rules, &configuration.options) {
+        // Report a project-wide settings error once, before scanning individual files.
         return failure(Diagnostic::error(
             configuration
                 .path
@@ -122,12 +123,11 @@ fn exclusions(patterns: &[String]) -> Result<GlobSet, String> {
     for pattern in patterns {
         // Reject nonportable paths before compiling each pattern with the same
         // root-relative semantics used during file discovery.
-        // Configuration paths use a portable root-relative syntax, avoiding
-        // platform-dependent absolute paths and traversal outside the root.
         if pattern.starts_with('/')
             || pattern.contains('\\')
             || pattern.split('/').any(|part| part == "..")
         {
+            // These forms can escape the root or change meaning across platforms.
             return Err(format!(
                 "exclusion must be a slash-separated root-relative glob: {pattern}"
             ));
@@ -286,6 +286,7 @@ fn select_file(
                 original.display()
             )));
         }
+        // Directory walks routinely encounter non-Rust files that need no diagnostic.
         return;
     }
     let canonical = match fs::canonicalize(original) {
@@ -303,19 +304,20 @@ fn select_file(
             "source resolves outside scan root: {}",
             original.display()
         )));
+        // A file symlink inside the project can point to an unrelated source tree.
         return;
     }
-    // Explicit unreadable inputs remain errors even when exclusion prevents
-    // parsing their content; discovered excluded files are simply skipped.
     if excluded(original, configuration, exclusions)
         || excluded(&canonical, configuration, exclusions)
     {
+        // An explicitly requested file must be readable even when excluded.
         if explicit && let Err(error) = fs::File::open(original) {
             selection.diagnostics.push(input_error(format!(
                 "cannot read explicitly requested Rust source {}: {error}",
                 original.display()
             )));
         }
+        // Matching either path keeps a symlink from bypassing an exclusion.
         return;
     }
     match normalized_path(&canonical, &configuration.root) {
@@ -342,6 +344,7 @@ fn excluded(path: &Path, configuration: &LoadedConfig, exclusions: &GlobSet) -> 
             || component == "generated"
             || (!configuration.include_tests && component == "tests")
         {
+            // A directory exclusion covers every file below it, regardless of user globs.
             return true;
         }
     }

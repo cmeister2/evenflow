@@ -100,6 +100,7 @@ fn allowed_entries(options: &toml::Table) -> Result<Vec<ResolvedCall>, String> {
         Some(_) => return Err("allowed must be an array of strings".into()),
     };
     if entries.is_empty() {
+        // An empty list makes it impossible for any entry call to qualify.
         return Err("allowed must contain at least one qualified macro or function path".into());
     }
     entries.into_iter().map(parse_allowed).collect()
@@ -113,6 +114,7 @@ fn parse_allowed(value: &str) -> Result<ResolvedCall, String> {
     } else if let Some(path) = value.strip_suffix("()") {
         (EntryKind::Function, path)
     } else {
+        // A path alone cannot distinguish a macro from a function of the same name.
         return Err(format!(
             "invalid allowed entry {value:?}; use a qualified macro! or function() path"
         ));
@@ -127,6 +129,7 @@ fn parse_allowed(value: &str) -> Result<ResolvedCall, String> {
         .first()
         .ok_or("missing configured entry body")?;
     if body.statements.len() != 1 {
+        // Extra statements can hide invalid input behind a valid first call.
         return Err(format!(
             "allowed entry {value:?} must contain exactly one call path"
         ));
@@ -145,6 +148,7 @@ fn parse_allowed(value: &str) -> Result<ResolvedCall, String> {
         .filter(|_| invocation.kind() == "macro_invocation")
         .ok_or_else(|| format!("invalid Rust path in allowed entry {value:?}"))?;
     if target.start_byte() != prefix.len() || target.end_byte() != prefix.len() + path.len() {
+        // The parsed path must account for all the supplied text.
         return Err(format!(
             "allowed entry {value:?} must contain only a qualified path"
         ));
@@ -158,6 +162,7 @@ fn parse_allowed(value: &str) -> Result<ResolvedCall, String> {
         .map(|part| part.strip_prefix("r#").unwrap_or(part))
         .collect();
     if parts.len() < 2 || matches!(parts[0], "self" | "super" | "Self") {
+        // Relative names depend on the scope of each call site.
         return Err(format!("allowed entry {value:?} must use a qualified path"));
     }
     Ok(ResolvedCall {

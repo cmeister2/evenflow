@@ -95,6 +95,100 @@ fn strict_promotes_warnings_and_reports_json() {
     assert!(has_id(&json(&strict), "FC001"));
 }
 
+/// A comment on a guard leaves the return itself unexplained, even in a one-line branch.
+#[test]
+fn early_return_warnings_point_to_the_return_and_follow_rule_settings() {
+    let project = Project::new();
+    project.write(
+        "main.rs",
+        "fn work() -> usize {\n// Skip empty batches.\nif empty() { return 0; }\ncount()\n}",
+    );
+    let advisory = project.run(&["check", "--format", "json"]);
+    assert_eq!(advisory.status.code(), Some(0));
+    let report = json(&advisory);
+    let findings = report["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["rule"], "ER001");
+    assert_eq!(findings[0]["severity"], "warning");
+    assert_eq!(findings[0]["range"]["start"]["line"], 3);
+    assert_eq!(findings[0]["range"]["start"]["column"], 14);
+    assert_eq!(findings[0]["range"]["end"]["column"], 22);
+
+    let args = ["check", "--strict", "--format", "json"];
+    let strict = project.run(&args);
+    assert_eq!(strict.status.code(), Some(1));
+    assert_eq!(json(&strict)["diagnostics"][0]["severity"], "error");
+    project.write("evenflow.toml", "[rules]\nER001 = \"off\"\n");
+    let disabled = project.run(&args);
+    assert_eq!(disabled.status.code(), Some(0));
+    assert!(!has_id(&json(&disabled), "ER001"));
+}
+
+/// An opening flow comment and an explanation at the exit serve independent rules.
+#[test]
+fn early_return_requires_its_own_explanation_after_other_work() {
+    let project = Project::new();
+    let source = r#"fn work() {
+    if failed() {
+        // Undo the transaction before releasing its lock.
+        rollback();
+        unlock();
+        return;
+    }
+    commit();
+}"#;
+    let args = ["check", "--strict", "--format", "json"];
+    project.write("main.rs", source);
+    let missing = project.run(&args);
+    assert_eq!(missing.status.code(), Some(1));
+    let report = json(&missing);
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(report["diagnostics"][0]["rule"], "ER001");
+    assert_eq!(report["diagnostics"][0]["range"]["start"]["line"], 6);
+
+    let explained = source.replace(
+        "return;",
+        "// The transaction no longer exists, so skip the commit.\n        return;",
+    );
+    project.write("main.rs", &explained);
+    let output = project.run(&args);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(!has_id(&json(&output), "ER001"));
+}
+
+/// A nested return produces one finding, independent of a suppressed outer return.
+#[test]
+fn early_return_suppression_targets_only_the_following_return() {
+    let project = Project::new();
+    project.write(
+        "main.rs",
+        r#"fn work() -> usize {
+    if cached() {
+        if stale() { return 0; }
+        // evenflow: allow(ER001): The cache hit path mirrors the protocol.
+        return cached_count();
+    }
+    count()
+}"#,
+    );
+    let output = project.run(&["check", "--strict", "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report = json(&output);
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(report["diagnostics"][0]["rule"], "ER001");
+    assert_eq!(report["diagnostics"][0]["range"]["start"]["line"], 3);
+
+    project.write(
+        "main.rs",
+        "fn work() {\n// evenflow: allow(ER001): Skip empty batches.\nif empty() { return; }\n}",
+    );
+    let misplaced = project.run(&["check", "--format", "json"]);
+    assert_eq!(misplaced.status.code(), Some(2));
+    let report = json(&misplaced);
+    assert!(has_id(&report, "EF000"));
+    assert!(has_id(&report, "ER001"));
+}
+
 /// Only an explanation occupying the start of the body satisfies FC001.
 #[test]
 fn flow_comments_must_precede_every_item_inside_their_body() {
@@ -484,21 +578,25 @@ fn rules_lists_the_bundled_catalog() {
     let output = project.run(&["rules"]);
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("ER001 [warning]"));
     assert!(text.contains("FC001 [warning]"));
+    assert!(!text.contains("FC002"));
     assert!(text.contains("LG001 [off]"));
     assert!(text.contains("entry-logging"));
     assert!(text.contains("allowed (string-list)"));
-    assert!(!text.contains("FC002"));
     let output = project.run(&["rules", "--format", "json"]);
     assert_eq!(output.status.code(), Some(0));
     let document = json(&output);
     let rules = document["rules"].as_array().expect("rules array");
-    assert_eq!(rules.len(), 2);
-    assert_eq!(rules[0]["id"], "FC001");
-    assert_eq!(rules[1]["id"], "LG001");
-    assert_eq!(rules[1]["default"], "off");
-    assert_eq!(rules[1]["options"][0]["name"], "allowed");
-    assert_eq!(rules[1]["options"][0]["kind"], "string-list");
+    assert_eq!(rules.len(), 3);
+    assert_eq!(rules[0]["id"], "ER001");
+    assert_eq!(rules[0]["name"], "early-return-comments");
+    assert_eq!(rules[0]["default"], "warning");
+    assert_eq!(rules[1]["id"], "FC001");
+    assert_eq!(rules[2]["id"], "LG001");
+    assert_eq!(rules[2]["default"], "off");
+    assert_eq!(rules[2]["options"][0]["name"], "allowed");
+    assert_eq!(rules[2]["options"][0]["kind"], "string-list");
 }
 
 /// Strict enforcement does not implicitly opt projects into entry logging.
