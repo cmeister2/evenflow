@@ -189,6 +189,50 @@ fn early_return_suppression_targets_only_the_following_return() {
     assert!(has_id(&report, "ER001"));
 }
 
+/// Each exit has its own rule level and only the annotated continue is suppressed.
+#[test]
+fn let_else_exit_rules_are_independent() {
+    let project = Project::new();
+    project.write(
+        "main.rs",
+        r#"fn work() {
+    let Some(items) = batch() else { return; };
+    for item in items {
+        // Each item must have a valid key before processing.
+        let Some(key) = item.key() else { continue; };
+        if seen(key) {
+            // evenflow: allow(ER003): Duplicate records share a key.
+            continue;
+        }
+        process(key);
+    }
+}"#,
+    );
+    let args = ["check", "--strict", "--format", "json"];
+    let default = project.run(&["check", "--format", "json"]);
+    assert_eq!(default.status.code(), Some(0));
+    let report = json(&default);
+    let findings = report["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    assert_eq!(findings[0]["rule"], "ER001");
+    assert_eq!(findings[1]["rule"], "ER003");
+    assert_eq!(findings[1]["severity"], "warning");
+    assert_eq!(findings[1]["range"]["start"]["line"], 5);
+
+    project.write("evenflow.toml", "[rules]\nER001 = \"off\"\n");
+    let strict = project.run(&args);
+    assert_eq!(strict.status.code(), Some(1));
+    let report = json(&strict);
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(report["diagnostics"][0]["rule"], "ER003");
+    assert_eq!(report["diagnostics"][0]["severity"], "error");
+
+    project.write("evenflow.toml", "[rules]\nER003 = \"off\"\n");
+    let report = json(&project.run(&args));
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(report["diagnostics"][0]["rule"], "ER001");
+}
+
 /// Only an explanation occupying the start of the body satisfies FC001.
 #[test]
 fn flow_comments_must_precede_every_item_inside_their_body() {
@@ -579,6 +623,7 @@ fn rules_lists_the_bundled_catalog() {
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("ER001 [warning]"));
+    assert!(text.contains("ER003 [warning]"));
     assert!(text.contains("FC001 [warning]"));
     assert!(!text.contains("FC002"));
     assert!(text.contains("LG001 [off]"));
@@ -588,15 +633,18 @@ fn rules_lists_the_bundled_catalog() {
     assert_eq!(output.status.code(), Some(0));
     let document = json(&output);
     let rules = document["rules"].as_array().expect("rules array");
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 4);
     assert_eq!(rules[0]["id"], "ER001");
     assert_eq!(rules[0]["name"], "early-return-comments");
     assert_eq!(rules[0]["default"], "warning");
-    assert_eq!(rules[1]["id"], "FC001");
-    assert_eq!(rules[2]["id"], "LG001");
-    assert_eq!(rules[2]["default"], "off");
-    assert_eq!(rules[2]["options"][0]["name"], "allowed");
-    assert_eq!(rules[2]["options"][0]["kind"], "string-list");
+    assert_eq!(rules[1]["id"], "ER003");
+    assert_eq!(rules[1]["name"], "continue-comments");
+    assert_eq!(rules[1]["default"], "warning");
+    assert_eq!(rules[2]["id"], "FC001");
+    assert_eq!(rules[3]["id"], "LG001");
+    assert_eq!(rules[3]["default"], "off");
+    assert_eq!(rules[3]["options"][0]["name"], "allowed");
+    assert_eq!(rules[3]["options"][0]["kind"], "string-list");
 }
 
 /// Strict enforcement does not implicitly opt projects into entry logging.

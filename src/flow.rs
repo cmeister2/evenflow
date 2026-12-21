@@ -27,6 +27,7 @@ impl Rule for FlowCommentRule {
         // Qualifying nested bodies each receive their own exact suppression target.
         for body in &context.bodies {
             if !context.is_substantial_body(body) || has_flow_comment(context, body) {
+                // Only substantial bodies with a missing explanation need a finding.
                 continue;
             }
             findings.push(Finding {
@@ -131,6 +132,7 @@ fn license_header(content: &str) -> bool {
 /// Identify an explicit copyright notice without rejecting prose about copyright checks.
 fn copyright_notice(normalized: &str) -> bool {
     let Some(remainder) = normalized.strip_prefix("copyright") else {
+        // A mention of copyright later in the line can be ordinary prose.
         return false;
     };
     let remainder = remainder.trim_start();

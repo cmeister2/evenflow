@@ -84,6 +84,7 @@ pub fn analyze_source(
             .copied()
             .unwrap_or(definition.default_level);
         if level == Level::Off {
+            // Strict mode only promotes findings from enabled rules.
             continue;
         }
         let empty_options = toml::Table::new();
@@ -103,6 +104,7 @@ pub fn analyze_source(
                     format!("rule {} failed: {message}", definition.id),
                     None,
                 ));
+                // The failed rule supplied no findings to filter or promote.
                 continue;
             }
             Err(_) => {
@@ -114,6 +116,7 @@ pub fn analyze_source(
                     format!("rule {} panicked", definition.id),
                     None,
                 ));
+                // Other rules can still inspect the shared syntax tree.
                 continue;
             }
         };
@@ -143,6 +146,7 @@ pub fn analyze_source(
             // Keep known disabled rules inactive while checking every enabled
             // directive against the findings from this completed source scan.
             let Some(rule) = registry.get(&directive.rule) else {
+                // Directive parsing already rejects unknown IDs.
                 continue;
             };
             let definition = rule.definition();
@@ -194,10 +198,12 @@ fn collect_directives(
         // Only recognized comment tokens in analyzed source can activate parsing;
         // prose mentions, doc comments, and opaque macro arguments stay ordinary.
         if comment.is_doc || !comment.in_scope {
+            // Documentation examples and excluded code cannot suppress findings.
             continue;
         }
         let content = comment_content(&comment.text);
         if !content.starts_with("evenflow:") {
+            // A mention in the middle of a sentence is ordinary prose.
             continue;
         }
         match parse_directive(comment, content, registry) {
@@ -244,11 +250,13 @@ fn parse_directive(
         .map(str::trim_start)
         .and_then(|body| body.strip_prefix("allow("))
     else {
+        // Only an explicit allow directive can grant an exception.
         return Err(
             "malformed suppression directive; expected evenflow: allow(RULE_ID): reason".into(),
         );
     };
     let Some((id, reason)) = body.split_once("):") else {
+        // The delimiter fixes where the rule ID ends and the reason begins.
         return Err("malformed suppression directive; expected a rule ID and reason".into());
     };
     if id.is_empty() || id.trim() != id || registry.get(id).is_none() {
@@ -288,6 +296,7 @@ fn apply_findings(
     }
     for finding in findings {
         if suppressed_targets.contains(&finding.target) {
+            // One directive covers every finding on its exact target.
             continue;
         }
         diagnostics.push(Diagnostic {

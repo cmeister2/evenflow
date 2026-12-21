@@ -153,6 +153,8 @@ pub struct SourceContext {
     pub comments: Vec<Comment>,
     /// All original attributes.
     pub attributes: Vec<Attribute>,
+    /// In-scope continue expressions, including those in unbraced match arms.
+    pub(crate) continues: Vec<ByteSpan>,
     /// Possible unexamined executable token groups in opaque macro invocations.
     gaps: Vec<ByteSpan>,
     /// Whether test-only scopes participate in linting.
@@ -249,6 +251,7 @@ impl SourceContext {
             bodies: Vec::new(),
             comments: Vec::new(),
             attributes: Vec::new(),
+            continues: Vec::new(),
             gaps: Vec::new(),
             include_tests,
             anchors: Vec::new(),
@@ -363,6 +366,7 @@ impl SourceContext {
     /// Determine whether a direct statement is a plain, noncomputed field copy.
     pub fn is_plain_field_copy(&self, statement: &Statement) -> bool {
         let Some(mut node) = self.node(statement.expression) else {
+            // The copy exemption needs a verifiable assignment in the syntax tree.
             return false;
         };
         // The unwrapped source range may coincide with an expression-statement wrapper.
@@ -380,9 +384,11 @@ impl SourceContext {
             return false;
         }
         let Some(left) = node.child_by_field_name("left") else {
+            // The destination must be a field.
             return false;
         };
         let Some(right) = node.child_by_field_name("right") else {
+            // The value must be simple enough to copy without computation.
             return false;
         };
         left.kind() == "field_expression" && plain_copy_value(left) && plain_copy_value(right)
@@ -423,6 +429,9 @@ impl SourceContext {
         context.is_async |= node.kind() == "async_block";
         context.is_unsafe |= node.kind() == "unsafe_block";
         let in_scope = !opaque && !context.is_const && (self.include_tests || !context.is_test);
+        if in_scope && node.kind() == "continue_expression" {
+            self.continues.push(node_span(node));
+        }
         if is_comment(node) {
             // Comments and attributes remain indexed even inside excluded syntax.
             let span = node_span(node);
@@ -510,6 +519,7 @@ impl SourceContext {
         // A nested body's own preamble annotates that body rather than its first child's body.
         for (index, body) in self.bodies.iter().enumerate() {
             if body.kind == BodyKind::Function {
+                // Let the first nested construct keep its own leading comments.
                 continue;
             }
             if let Some(first) = body.first_statement() {
@@ -676,6 +686,7 @@ fn attached_attributes(node: Node<'_>, source: &str) -> Vec<Attribute> {
 /// Identify a block's structural owner without inventing bodies for expressions.
 fn classify_body(block: Node<'_>) -> (BodyKind, Node<'_>) {
     let Some(parent) = block.parent() else {
+        // Without an enclosing construct the block owns its own scope.
         return (BodyKind::Scope, block);
     };
     let kind = match parent.kind() {
@@ -735,8 +746,9 @@ fn direct_statements(block: Node<'_>, source: &str) -> Vec<Statement> {
     let mut statements = Vec::new();
     let mut cursor = block.walk();
     for child in block.named_children(&mut cursor) {
-        // Local item definitions, attributes, comments, labels, and empty semicolons do no work.
+        // Record one statement per executable child, including the final expression.
         if !executable_child(child) {
+            // Local items, attributes, comments, labels, and empty semicolons do no work.
             continue;
         }
         let expression = if child.kind() == "expression_statement" {

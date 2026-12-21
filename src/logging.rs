@@ -51,13 +51,17 @@ impl Rule for EntryLoggingRule {
         for body in &context.bodies {
             // Each substantial body has its own entry and suppression target.
             if !context.is_substantial_body(body) {
+                // Exempt bodies need no entry call, even when logging is enabled.
                 continue;
             }
             let first = context
                 .first_non_comment_item(body)
                 .ok_or("a substantial block has no first syntax item")?;
             let detail = match resolve_call(context, first) {
-                Ok(call) if allowed.iter().any(|entry| same_call(entry, &call)) => continue,
+                Ok(call) if allowed.iter().any(|entry| same_call(entry, &call)) => {
+                    // A single matching entry satisfies the logging policy.
+                    continue;
+                }
                 Ok(call) => format!("found {}", display_call(&call)),
                 Err(reason) => format!("could not resolve the first item: {reason}"),
             };
