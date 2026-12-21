@@ -1,4 +1,4 @@
-name: Evenflow
+name: Evenflow Rust
 description: Check Rust source structure and flow comments without building your project.
 author: cmeister2
 branding:
