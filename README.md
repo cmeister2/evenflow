@@ -81,21 +81,36 @@ or project build is required. Supported runners are Linux x64, macOS ARM64, and
 Windows x64; other operating system and architecture combinations fail with an
 error.
 
+For reproducible CI, pin the action to a release commit. Replace `<SHA>` with
+the full commit SHA and `X.Y.Z` with its [release tag](https://github.com/cmeister2/evenflow/releases).
+
+```yaml
+- uses: cmeister2/evenflow@<SHA> # X.Y.Z
+```
+
+[Renovate](https://docs.renovatebot.com/modules/manager/github-actions/#digest-pinning-and-updating)
+uses the comment to update the SHA and tag together. Omit `with.version` so
+the binary follows the action. Action releases through `0.3.3` still default
+to `latest`, so upgrade the action before removing an existing version input.
+
+With a full SHA, the action looks up the commit's tags on GitHub and requires
+exactly one stable `X.Y.Z` tag. With an exact release tag, it uses that version
+directly. Both require a published stable release. `@main` and local runs
+(`uses: ./`) use the latest stable release. For other refs, set `version`.
+
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | `latest` | Latest stable release, or an exact bare version such as `0.1.1` without a `v` prefix. |
+| `version` | From the action ref | Override the binary version with `latest` or an exact release such as `0.3.3` without a `v` prefix. |
 | `paths` | `.` | Files or directories, one per line, relative to `working-directory`. |
 | `working-directory` | `.` | Directory to scan from, relative to `GITHUB_WORKSPACE`. |
 | `strict` | `true` | Promote enabled warnings to errors. Set `false` to respect configured rule severities. |
-| `token` | `${{ github.token }}` | Token used only for GitHub API reads of releases and assets. |
+| `token` | `${{ github.token }}` | Token used only to read tags, releases, and assets from GitHub. |
 
-For example, select a release, scan part of a repository, and allow configured
-warnings:
+To scan part of a repository and allow configured warnings:
 
 ```yaml
 - uses: cmeister2/evenflow@main
   with:
-    version: '0.1.1'
     working-directory: crates/service
     paths: |
       src/
@@ -107,11 +122,6 @@ Configuration discovery starts from `working-directory` using the same
 `evenflow.toml` rules as the CLI. The action preserves CLI exit statuses: `0`
 passes, `1` fails for error-level lint findings, and `2` fails for tool or analysis
 errors. Its default strict mode also fails on warnings.
-
-The examples use `@main` because the action has not yet been tagged. For
-reproducible CI, replace `main` with a full commit SHA containing the action and
-set `version` to an exact release. Pinning the action alone still uses the latest
-binary unless `version` is set.
 
 ## Documentation
 

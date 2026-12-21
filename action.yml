@@ -7,9 +7,8 @@ branding:
 
 inputs:
   version:
-    description: Evenflow release version (bare major.minor.patch), or latest.
+    description: Override the action's release with a bare major.minor.patch version or latest.
     required: false
-    default: latest
   paths:
     description: Newline-separated Rust files or directories, relative to working-directory.
     required: false
@@ -23,7 +22,7 @@ inputs:
     required: false
     default: 'true'
   token:
-    description: GitHub token for reading Evenflow releases and assets.
+    description: GitHub token for reading Evenflow tags, releases, and assets.
     required: false
     default: ${{ github.token }}
 
